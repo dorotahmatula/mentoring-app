@@ -1,8 +1,8 @@
 // Tryb demo: dane w localStorage tej przeglądarki, synchronizacja między kartami przez BroadcastChannel.
 // Służy do testów i pokazania narzędzia bez zakładania kont. Każda karta to osobna osoba.
 
-import { uid } from '../util.js?v=202611052149';
-import { decorate, scheduleDate } from '../model.js?v=202611052149';
+import { uid } from '../util.js?v=202611271622';
+import { decorate, scheduleDate } from '../model.js?v=202611271622';
 
 const LS = {
   sessions: 'tablica-demo-sessions',
@@ -189,7 +189,7 @@ export function createDemoBackend() {
       writeJSON(localStorage, LS.entries(id), all);
     },
 
-    join(id, me, { onEntry, onPeers, onStatus }) {
+    join(id, me, { onEntry, onPeers, onStatus, onView }) {
       const ch = new BroadcastChannel('tablica-demo:' + id);
       const peers = new Map();
       const emitPeers = () => onPeers([me, ...[...peers.values()].map(p => p.info)]);
@@ -197,6 +197,7 @@ export function createDemoBackend() {
       ch.onmessage = (ev) => {
         const m = ev.data || {};
         if (m.type === 'op') onEntry(m.entry);
+        else if (m.type === 'view') onView && onView(m.view);
         else if (m.type === 'hello' || m.type === 'here' || m.type === 'beat') {
           const isNew = !peers.has(m.peer.id);
           peers.set(m.peer.id, { info: m.peer, seen: Date.now() });
@@ -217,6 +218,7 @@ export function createDemoBackend() {
       window.addEventListener('pagehide', bye);
       return {
         send(entry) { ch.postMessage({ type: 'op', entry }); },
+        sendView(view) { ch.postMessage({ type: 'view', view }); },
         leave() { bye(); clearInterval(beat); window.removeEventListener('pagehide', bye); ch.close(); }
       };
     }

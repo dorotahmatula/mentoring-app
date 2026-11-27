@@ -308,3 +308,12 @@ textarea.field-input { resize: vertical; min-height: 88px; line-height: 1.45; }
 .coach-agenda { background: #F2F2F4; border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
 .coach-agenda summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .agenda-view { white-space: pre-wrap; font-size: 13px; line-height: 1.5; max-height: 45vh; overflow: auto; margin-top: 8px; }
+/* Nawigacja po tablicy */
+.minimap { position: absolute; right: 12px; bottom: 12px; width: 220px; height: 140px; background: rgba(255,255,255,.94); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 16px rgba(15,8,161,.10); cursor: pointer; overflow: hidden; z-index: 5; touch-action: none; }
+.minimap canvas { display: block; width: 220px; height: 140px; }
+.minimap[hidden] { display: none; }
+.board-toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: #1A1A1A; color: #fff; font-size: 13px; padding: 8px 12px; border-radius: 8px; z-index: 6; }
+button.avatar.jump { cursor: pointer; padding: 0; font-family: inherit; }
+button.avatar.jump:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px var(--accent); }
+.zoom .btn[aria-pressed="true"] { background: #EEEDFB; color: var(--accent); }
+@media (max-width: 640px) { .minimap, .minimap canvas { width: 150px; height: 96px; } }

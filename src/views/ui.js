@@ -1,8 +1,8 @@
 // Wspólne klocki ekranów: ramka strony, etykiety, pasek postępu, pola z autozapisem.
 
-import { h, debounce, initials, toast } from '../util.js?v=202611052149';
-import { topbar } from './chrome.js?v=202611052149';
-import { personColor } from '../votes.js?v=202611052149';
+import { h, debounce, initials, toast } from '../util.js?v=202611271622';
+import { topbar } from './chrome.js?v=202611271622';
+import { personColor } from '../votes.js?v=202611271622';
 
 export function shell(app, backend, user, crumbs, ...content) {
   app.replaceChildren(h('div', { class: 'page' },

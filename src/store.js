@@ -27,9 +27,13 @@ export class SessionStore {
     this.conn = this.backend.join(this.session.id, this.me, {
       onEntry: (e) => this.receive(e),
       onPeers: handlers.onPeers,
-      onStatus: handlers.onStatus
+      onStatus: handlers.onStatus,
+      onView: handlers.onView
     });
   }
+
+  // Gdzie na tablicy patrzy ta osoba: wysyłane na żywo, bez zapisu w bazie.
+  sendView(view) { this.conn?.sendView?.({ ...view, id: this.me.id }); }
 
   disconnect() {
     this.flush();

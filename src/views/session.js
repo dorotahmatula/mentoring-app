@@ -1,13 +1,13 @@
 // Ekran sesji na żywo.
 
-import { h, icon, initials, toast } from '../util.js?v=202611052149';
-import { SessionStore } from '../store.js?v=202611052149';
-import { Votes, personColor, VOTES_PER_PERSON } from '../votes.js?v=202611052149';
-import { Board } from '../board.js?v=202611052149';
-import { TemplateView, SideView } from '../template.js?v=202611052149';
-import { exportSessionPNG } from '../export.js?v=202611052149';
-import { topbar } from './chrome.js?v=202611052149';
-import { sessionTitle, agendaText } from '../model.js?v=202611052149';
+import { h, icon, initials, toast, throttle } from '../util.js?v=202611271622';
+import { SessionStore } from '../store.js?v=202611271622';
+import { Votes, personColor, VOTES_PER_PERSON } from '../votes.js?v=202611271622';
+import { Board } from '../board.js?v=202611271622';
+import { TemplateView, SideView } from '../template.js?v=202611271622';
+import { exportSessionPNG } from '../export.js?v=202611271622';
+import { topbar } from './chrome.js?v=202611271622';
+import { sessionTitle, agendaText } from '../model.js?v=202611271622';
 
 const TOOLS = [
   ['select', 'cursor', 'Zaznacz i przesuwaj'],
@@ -130,12 +130,39 @@ export async function renderSession(app, backend, user, id, cfg) {
   saveState.textContent = 'Zapisano';
 
   const peersById = new Map();
+  const peerViews = new Map();
+  // Kliknięcie w awatar przenosi w miejsce tablicy, na które patrzy ta osoba.
+  const drawAvatars = () => {
+    avatars.replaceChildren(...[...peersById.values()].map(p => {
+      const me = p.id === user.id;
+      const label = me ? `${p.name} (Ty)` : `${p.name}: pokaż, gdzie jest na tablicy`;
+      const el = h(me ? 'span' : 'button', { type: me ? undefined : 'button', class: 'avatar' + (me ? '' : ' jump'), style: { background: personColor(p) }, title: label, 'aria-label': label, role: me ? 'img' : undefined }, initials(p.name));
+      if (!me) el.addEventListener('click', () => {
+        const v = peerViews.get(p.id);
+        if (!v) { toast(`Jeszcze nie wiem, gdzie jest ${p.name}. Spróbuj za chwilę.`); return; }
+        board.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        board.goToView(v);
+      });
+      return el;
+    }));
+  };
+  const sendView = throttle((v) => store.sendView({ x: v.x, y: v.y, w: v.w, h: v.h, name: user.name, isCoach: !!user.isCoach }), 250);
+  const offView = board.onView(sendView);
+  const viewBeat = setInterval(() => sendView(board.visibleRect()), 4000);
   store.connect({
     onPeers: (list) => {
       peersById.clear();
       for (const p of list) if (p && p.id) peersById.set(p.id, p);
       if (!peersById.has(user.id)) peersById.set(user.id, user);
-      avatars.replaceChildren(...[...peersById.values()].map(p => h('span', { class: 'avatar', style: { background: personColor(p) }, title: p.id === user.id ? `${p.name} (Ty)` : p.name, role: 'img', 'aria-label': p.id === user.id ? `${p.name} (Ty)` : p.name }, initials(p.name))));
+      for (const id of [...peerViews.keys()]) if (!peersById.has(id)) { peerViews.delete(id); board.setPeerView(id, null); }
+      drawAvatars();
+      sendView(board.visibleRect());
+    },
+    onView: (v) => {
+      if (!v || !v.id || v.id === user.id) return;
+      const view = { x: v.x, y: v.y, w: v.w, h: v.h, color: personColor(v), initials: initials(v.name || '') };
+      peerViews.set(v.id, view);
+      board.setPeerView(v.id, view);
     },
     onStatus: (s) => { live.className = 'live' + (s === 'live' ? '' : ' off'); live.textContent = s === 'live' ? 'na żywo' : 'bez połączenia'; }
   });
@@ -149,6 +176,7 @@ export async function renderSession(app, backend, user, id, cfg) {
     unsub(); unsubStatus();
     window.removeEventListener('pagehide', onUnload);
     document.removeEventListener('visibilitychange', onVis);
+    offView(); clearInterval(viewBeat);
     board.destroy();
     store.disconnect();
   };

@@ -1,7 +1,7 @@
 // Tablica do wspólnej pracy: karteczki, tekst, kształty, rysowanie, obrazy, emotki.
 // Każdy element to osobny klucz item:<id> w stanie sesji, więc zmiany widać u obu osób na bieżąco.
 
-import { h, uid, throttle, debounce, icon } from './util.js?v=202611052149';
+import { h, uid, throttle, debounce, icon } from './util.js?v=202611271622';
 
 export const STICKY_COLORS = ['#FFF4C2', '#FFE0EF', '#E6E4FB', '#DDF3E4'];
 export const INK_COLORS = ['#0F08A1', '#5B4FD6', '#FF6633', '#1A1A1A'];
@@ -38,7 +38,15 @@ export class Board {
     this.palette = h('div', { class: 'palette', hidden: true, role: 'menu', 'aria-label': 'Emotki' },
       EMOJIS.map(e => h('button', { type: 'button', role: 'menuitem', 'aria-label': 'Emotka ' + e, onClick: () => { this.pendingEmoji = e; this.palette.hidden = true; } }, e)));
     this.hint = h('div', { class: 'board-hint' }, 'Dwuklik w karteczkę edytuje tekst · dwuklik w puste miejsce dodaje karteczkę · Delete usuwa · Ctrl + kółko przybliża · Ctrl+V wkleja');
-    this.viewport = h('div', { class: 'viewport', tabindex: '0', 'aria-label': 'Tablica do wspólnej pracy' }, this.world, this.selbar, this.palette, this.hint);
+    // Mapa całej tablicy w rogu: widać wszystkie elementy, swój widok i widok drugiej osoby. Kliknięcie przenosi w to miejsce.
+    this.peerViews = new Map();
+    this.mapCanvas = h('canvas', { width: 220, height: 140, 'aria-hidden': 'true' });
+    this.minimap = h('div', { class: 'minimap', title: 'Mapa tablicy: kliknij albo przeciągnij, żeby się przenieść' }, this.mapCanvas);
+    let showMap = true;
+    try { showMap = localStorage.getItem('tablica-minimap') !== '0'; } catch {}
+    this.minimap.hidden = !showMap;
+    this.viewport = h('div', { class: 'viewport', tabindex: '0', 'aria-label': 'Tablica do wspólnej pracy' }, this.world, this.selbar, this.palette, this.hint, this.minimap);
+    this.mapBtn = h('button', { type: 'button', class: 'btn btn-ghost', style: { height: '32px' }, 'aria-pressed': String(showMap), onClick: () => this.toggleMap() }, 'Mapa');
     this.fileInput = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', onChange: (e) => { const f = e.target.files[0]; if (f) this.addImageFile(f); e.target.value = ''; } });
     this.el = h('section', { class: 'board-card', 'aria-label': 'Tablica' },
       h('div', { class: 'board-head' },
@@ -47,7 +55,9 @@ export class Board {
           h('button', { type: 'button', class: 'mini-btn', 'aria-label': 'Oddal', onClick: () => this.zoomBy(1 / 1.2) }, '−'),
           this.zoomLabel,
           h('button', { type: 'button', class: 'mini-btn', 'aria-label': 'Przybliż', onClick: () => this.zoomBy(1.2) }, '+'),
-          h('button', { type: 'button', class: 'btn btn-ghost', style: { height: '32px' }, onClick: () => this.fit() }, 'Dopasuj'),
+          h('button', { type: 'button', class: 'btn btn-ghost', style: { height: '32px' }, title: 'Pokaż całą tablicę', onClick: () => this.fit() }, 'Całość'),
+          h('button', { type: 'button', class: 'btn btn-ghost', style: { height: '32px' }, title: 'Wróć do ostatniego elementu, który dodałaś lub zmieniłaś', onClick: () => this.goToMine() }, 'Moja ostatnia'),
+          this.mapBtn,
           h('button', { type: 'button', class: 'mini-btn', 'aria-label': 'Pełny ekran', title: 'Pełny ekran', onClick: () => this.toggleFull() }, icon('expand', 18))
         )
       ),
@@ -56,6 +66,18 @@ export class Board {
 
   _bind() {
     const vp = this.viewport;
+    const mapGo = (e) => {
+      const r = this.mapCanvas.getBoundingClientRect();
+      const m = this._mapT; if (!m) return;
+      const k = this.mapCanvas.width / r.width;
+      const wx = m.x + (e.clientX - r.left) * k / m.s, wy = m.y + (e.clientY - r.top) * k / m.s;
+      this.centerOn(wx, wy);
+    };
+    this.minimap.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); this.minimap.setPointerCapture(e.pointerId); this._mapDrag = true; mapGo(e); });
+    this.minimap.addEventListener('pointermove', (e) => { if (this._mapDrag) mapGo(e); });
+    this.minimap.addEventListener('pointerup', (e) => { this._mapDrag = false; try { this.minimap.releasePointerCapture(e.pointerId); } catch {} });
+    this.minimap.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+    this.minimap.addEventListener('dblclick', (e) => e.stopPropagation());
     vp.addEventListener('pointerdown', (e) => this._down(e));
     vp.addEventListener('pointermove', (e) => this._move(e));
     vp.addEventListener('pointerup', (e) => this._up(e));
@@ -127,9 +149,124 @@ export class Board {
     return { x: (r.width / 2 - this.view.x) / this.view.z, y: (r.height / 2 - this.view.y) / this.view.z };
   }
   _applyView() {
+    this._clamp();
     this.world.style.transform = `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.z})`;
     this.zoomLabel.textContent = Math.round(this.view.z * 100) + '%';
     this._placeSelbar();
+    this._viewChanged();
+  }
+
+  // Ograniczenie przesuwania: zawartość tablicy zawsze zostaje przynajmniej w ćwierci ekranu, więc nie da się jej zgubić.
+  _clamp() {
+    const r = this.viewport.getBoundingClientRect();
+    if (!r.width) return;
+    const z = this.view.z;
+    const b = this.bounds() || { x: 0, y: 0, w: 600, h: 400 };
+    const hw = r.width / 4 / z, hh = r.height / 4 / z;
+    let cx = (r.width / 2 - this.view.x) / z, cy = (r.height / 2 - this.view.y) / z;
+    const nx = Math.min(b.x + b.w + hw, Math.max(b.x - hw, cx));
+    const ny = Math.min(b.y + b.h + hh, Math.max(b.y - hh, cy));
+    if (nx !== cx) this.view.x = r.width / 2 - nx * z;
+    if (ny !== cy) this.view.y = r.height / 2 - ny * z;
+  }
+  visibleRect() {
+    const r = this.viewport.getBoundingClientRect();
+    const z = this.view.z;
+    return { x: -this.view.x / z, y: -this.view.y / z, w: r.width / z, h: r.height / z, z };
+  }
+  onView(fn) { (this.viewListeners ||= new Set()).add(fn); return () => this.viewListeners.delete(fn); }
+  _viewChanged() {
+    if (this._viewRaf) return;
+    this._viewRaf = requestAnimationFrame(() => {
+      this._viewRaf = null;
+      this.drawMap();
+      const v = this.visibleRect();
+      (this.viewListeners || []).forEach(fn => fn(v));
+    });
+  }
+  centerOn(wx, wy, z = this.view.z, animate = false) {
+    const r = this.viewport.getBoundingClientRect();
+    const target = { z, x: r.width / 2 - wx * z, y: r.height / 2 - wy * z };
+    if (!animate) { this.view = target; this._applyView(); return; }
+    const from = { ...this.view }, t0 = performance.now(), dur = 280;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      this.view = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, z: from.z + (target.z - from.z) * e };
+      this._applyView();
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  // Przenosi do elementu i go zaznacza.
+  focusItem(key) {
+    const v = this.store.get(key);
+    if (!v) return false;
+    const r = this.itemRect(key, v);
+    this.centerOn(r.x + r.w / 2, r.y + r.h / 2, Math.max(this.view.z, 0.8), true);
+    if (this.tool === 'select') this.select(key);
+    return true;
+  }
+  // Ostatni element, który ta osoba dodała albo zmieniła.
+  lastMine() {
+    let best = null;
+    for (const [k, e] of this.store.entries) {
+      if (!k.startsWith('item:') || e.by !== this.me.id || e.value === null || e.value === undefined) continue;
+      if (!best || e.ts > best.ts) best = e;
+    }
+    return best?.key || null;
+  }
+  goToMine() {
+    const key = this.lastMine();
+    if (!key || !this.focusItem(key)) this._toast('Nie dodałaś jeszcze nic na tablicy.');
+  }
+  // Widok innej osoby: prostokąt w świecie tablicy.
+  setPeerView(id, view) { if (view) this.peerViews.set(id, view); else this.peerViews.delete(id); this.drawMap(); }
+  goToView(v) {
+    const r = this.viewport.getBoundingClientRect();
+    const z = Math.min(MAX, Math.max(MIN, Math.min(r.width / v.w, r.height / v.h)));
+    this.centerOn(v.x + v.w / 2, v.y + v.h / 2, z, true);
+  }
+  toggleMap() {
+    this.minimap.hidden = !this.minimap.hidden;
+    this.mapBtn.setAttribute('aria-pressed', String(!this.minimap.hidden));
+    try { localStorage.setItem('tablica-minimap', this.minimap.hidden ? '0' : '1'); } catch {}
+    this.drawMap();
+  }
+  _toast(msg) {
+    const t = h('div', { class: 'board-toast', role: 'status' }, msg);
+    this.viewport.append(t);
+    setTimeout(() => t.remove(), 2200);
+  }
+  drawMap() {
+    if (!this.minimap || this.minimap.hidden) return;
+    const c = this.mapCanvas, ctx = c.getContext('2d');
+    const W = c.width, H = c.height;
+    ctx.clearRect(0, 0, W, H);
+    const vis = this.visibleRect();
+    const list = this.store.list('item:');
+    let b = this.bounds() || { x: vis.x, y: vis.y, w: vis.w, h: vis.h };
+    const join = (a, r) => { const x = Math.min(a.x, r.x), y = Math.min(a.y, r.y); return { x, y, w: Math.max(a.x + a.w, r.x + r.w) - x, h: Math.max(a.y + a.h, r.y + r.h) - y }; };
+    b = join(b, vis);
+    for (const pv of this.peerViews.values()) b = join(b, pv);
+    const pad = 10;
+    const s = Math.min((W - pad * 2) / b.w, (H - pad * 2) / b.h);
+    const ox = b.x - (W / s - b.w) / 2, oy = b.y - (H / s - b.h) / 2;
+    this._mapT = { x: ox, y: oy, s };
+    const tx = (x) => (x - ox) * s, ty = (y) => (y - oy) * s;
+    for (const [k, v] of list) {
+      const r = this.itemRect(k, v);
+      ctx.fillStyle = v.type === 'sticky' ? v.color : v.type === 'stroke' ? (v.color || '#1A1A1A') + '55' : v.type === 'shape' ? (v.color || '#5B4FD6') + '55' : '#C9C9D1';
+      ctx.fillRect(tx(r.x), ty(r.y), Math.max(2, r.w * s), Math.max(2, r.h * s));
+    }
+    ctx.lineWidth = 1.5;
+    for (const pv of this.peerViews.values()) {
+      ctx.setLineDash([3, 2]); ctx.strokeStyle = pv.color || '#5B4FD6';
+      ctx.strokeRect(tx(pv.x), ty(pv.y), pv.w * s, pv.h * s);
+      ctx.setLineDash([]); ctx.fillStyle = pv.color || '#5B4FD6'; ctx.font = '600 10px system-ui, sans-serif';
+      ctx.fillText(pv.initials || '', tx(pv.x) + 3, ty(pv.y) + 11);
+    }
+    ctx.strokeStyle = '#0F08A1'; ctx.lineWidth = 2;
+    ctx.strokeRect(tx(vis.x), ty(vis.y), vis.w * s, vis.h * s);
   }
   zoomAt(sx, sy, f) {
     const z = Math.min(MAX, Math.max(MIN, this.view.z * f));
@@ -208,6 +345,7 @@ export class Board {
   }
 
   update(keys) {
+    this._viewChanged();
     let selMoved = false;
     for (const key of keys) {
       if (!key.startsWith('item:')) continue;

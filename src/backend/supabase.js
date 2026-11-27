@@ -2,7 +2,7 @@
 // Biblioteka ładuje się w przeglądarce z CDN, więc strona nie potrzebuje kroku budowania.
 
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.9/+esm';
-import { decorate, scheduleDate, numberFor } from '../model.js?v=202611052149';
+import { decorate, scheduleDate, numberFor } from '../model.js?v=202611271622';
 
 const LS_RETURN = 'tablica-return-to';
 
@@ -239,9 +239,10 @@ export async function createSupabaseBackend({ supabaseUrl, supabaseAnonKey, coac
       if (error) throw error;
     },
 
-    join(id, me, { onEntry, onPeers, onStatus }) {
+    join(id, me, { onEntry, onPeers, onStatus, onView }) {
       const ch = sb.channel('session:' + id, { config: { private: true, broadcast: { self: false }, presence: { key: me.id } } });
       ch.on('broadcast', { event: 'op' }, ({ payload }) => onEntry(payload));
+      ch.on('broadcast', { event: 'view' }, ({ payload }) => onView && onView(payload));
       ch.on('presence', { event: 'sync' }, () => {
         const state = ch.presenceState();
         onPeers(Object.values(state).map(list => list[0]).filter(Boolean));
@@ -252,6 +253,7 @@ export async function createSupabaseBackend({ supabaseUrl, supabaseAnonKey, coac
       });
       return {
         send(entry) { ch.send({ type: 'broadcast', event: 'op', payload: entry }); },
+        sendView(view) { ch.send({ type: 'broadcast', event: 'view', payload: view }); },
         leave() { sb.removeChannel(ch); }
       };
     }
